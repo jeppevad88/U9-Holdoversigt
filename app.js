@@ -30,28 +30,46 @@ function escapeHtml(s){return String(s??'').replace(/[&<>"']/g,m=>({'&':'&amp;',
 function setStatus(text,offline=false){$('#saveStatus').innerHTML=`<span class="status-dot ${offline?'offline':''}"></span>${escapeHtml(text)}`}
 function withTimeout(promise,ms=9000){return Promise.race([promise,new Promise((_,reject)=>setTimeout(()=>reject(new Error('Forbindelsen til Supabase tog for lang tid')),ms))])}
 
-function baseRoster(teamId){
-  const team=teamMap[teamId];
-  return [...team.players.map(p=>({playerId:p.id,name:p.name,originalTeamId:teamId,kind:'fast'})),...Array.from({length:Math.max(0,CFG.maxPlayers-team.players.length)},()=>null)];
+function maxPlayersForMatch(match){
+  return match?.teamId==='hold5' && String(match?.dateISO||'')>='2026-11-05' ? 8 : CFG.maxPlayers;
 }
-function normalizeStored(value,teamId){
+function baseRoster(teamId,match){
+  const team=teamMap[teamId], maxPlayers=maxPlayersForMatch(match);
+  return [...team.players.map(p=>({playerId:p.id,name:p.name,originalTeamId:teamId,kind:'fast'})),...Array.from({length:Math.max(0,maxPlayers-team.players.length)},()=>null)];
+}
+function normalizeStored(value,teamId,match){
   let slots=Array.isArray(value)?value:(value&&Array.isArray(value.slots)?value.slots:[]);
   let absences=Array.isArray(value?.absences)?value.absences:[];
-  slots=slots.slice(0,CFG.maxPlayers).map(x=>x&&x.playerId?x:null);
-  while(slots.length<CFG.maxPlayers) slots.push(null);
+  const maxPlayers=maxPlayersForMatch(match);
+  slots=slots.slice(0,maxPlayers).map(x=>x&&x.playerId?x:null);
+  while(slots.length<maxPlayers) slots.push(null);
   const currentIds=new Set(slots.filter(Boolean).map(x=>x.playerId));
   const seen=new Set();
   absences=absences.filter(x=>x&&x.playerId&&!currentIds.has(x.playerId)&&!seen.has(x.playerId)&&playerMap[x.playerId]);
   absences.forEach(x=>seen.add(x.playerId));
   return {teamId,slots,absences};
 }
+function ensureNewPermanentPlayer(match,state){
+  if(match?.teamId!=='hold5' || String(match?.dateISO||'')<'2026-11-05') return;
+  const player=playerMap.p29;
+  if(!player || state.slots.some(x=>x?.playerId===player.id) || state.absences.some(x=>x.playerId===player.id)) return;
+  while(state.slots.length<8) state.slots.push(null);
+  const slot=state.slots.findIndex(x=>!x);
+  if(slot>=0) state.slots[slot]={playerId:player.id,name:player.name,originalTeamId:'hold5',kind:'fast'};
+}
 function ensureMatchState(match){
   const key=rosterKey(match.id);
-  if(!rosterState[key]) rosterState[key]={teamId:match.teamId,slots:baseRoster(match.teamId),absences:[]};
+  if(!rosterState[key]) rosterState[key]={teamId:match.teamId,slots:baseRoster(match.teamId,match),absences:[]};
+  ensureNewPermanentPlayer(match,rosterState[key]);
   return rosterState[key];
 }
 function getState(matchId){
-  if(!rosterState[matchId]){const m=schedule.find(x=>x.id===matchId);if(m) rosterState[matchId]={teamId:m.teamId,slots:baseRoster(m.teamId),absences:[]};}
+  if(!rosterState[matchId]){
+    const m=schedule.find(x=>x.id===matchId);
+    if(m) rosterState[matchId]={teamId:m.teamId,slots:baseRoster(m.teamId,m),absences:[]};
+  }
+  const match=schedule.find(x=>x.id===matchId);
+  if(match && rosterState[matchId]) ensureNewPermanentPlayer(match,rosterState[matchId]);
   return rosterState[matchId];
 }
 function getRoster(matchId){return getState(matchId)?.slots||[]}
@@ -68,7 +86,11 @@ function serializeState(){
 function applyStoredState(state){
   rosterState={};
   const matches=state&&typeof state==='object'&&state.matches&&typeof state.matches==='object'?state.matches:{};
-  for(const [id,val] of Object.entries(matches)) rosterState[id]=normalizeStored(val,val?.teamId);
+  for(const [id,val] of Object.entries(matches)){
+    const match=schedule.find(x=>x.id===id);
+    rosterState[id]=normalizeStored(val,val?.teamId,match);
+    if(match) ensureNewPermanentPlayer(match,rosterState[id]);
+  }
   schedule.forEach(ensureMatchState);
 }
 
@@ -188,7 +210,7 @@ function renderRound(){
   attachTeamActions();
 }
 function renderTeamCard(m){
-  const roster=getRoster(m.id),absences=getAbsences(m.id),filled=roster.filter(Boolean).length,team=teamMap[m.teamId];
+  const roster=getRoster(m.id),absences=getAbsences(m.id),filled=roster.filter(Boolean).length,team=teamMap[m.teamId],maxPlayers=maxPlayersForMatch(m);
   const playersHtml=roster.map((p,i)=>{
     if(!p)return `<div class="player-row"><div class="player-number">${i+1}</div><div class="player-name empty">Ledig plads</div><div class="player-actions"><button class="add-btn" data-add="${m.id}" data-slot="${i}">+ Tilføj</button></div></div>`;
     const isLoan=p.originalTeamId!==m.teamId;
@@ -196,7 +218,7 @@ function renderTeamCard(m){
   }).join('');
   const absencesHtml=absences.length?absences.map(p=>`<div class="absence-row"><div class="absence-main"><span class="absence-dot">!</span><strong>${escapeHtml(p.name)}</strong>${p.originalTeamId!==m.teamId?'<span class="absence-note">lånt spiller</span>':''}<button class="absence-remove" type="button" title="Fjern fra afbudslisten" data-absence-remove="${m.id}" data-player-id="${p.playerId}">×</button></div><input class="absence-reason" maxlength="120" value="${escapeHtml(p.reason||'')}" placeholder="Årsag til afbud…" data-absence-reason="${m.id}" data-player-id="${p.playerId}"></div>`).join(''):'<div class="no-absence">Ingen registrerede afbud</div>';
   const level=team.level?`<span class="team-level">${escapeHtml(team.level)}</span>`:'';
-  return `<article class="team-card"><div class="team-head"><div class="team-title"><div><h3>${escapeHtml(team.name)} ${level}</h3></div><span class="badge">${filled}/${CFG.maxPlayers} spillere</span></div><div class="match"><strong>${escapeHtml(m.day)} ${escapeHtml(m.date)} kl. ${escapeHtml(m.time)}</strong><br>${escapeHtml(m.homeAway)} · ${escapeHtml(m.opponent)}<br><span class="venue">${escapeHtml(m.venue)}</span></div></div><div class="roster">${playersHtml}</div><div class="team-footer"><span>${filled<CFG.maxPlayers?`${CFG.maxPlayers-filled} ledige pladser`:'Holdet er fyldt'}</span>${filled<CFG.maxPlayers?`<button class="add-btn" data-add="${m.id}" data-slot="${roster.findIndex(x=>!x)}">+ Lån spiller</button>`:'<span class="full">✓ Klar</span>'}</div><div class="absence-box"><div class="absence-head"><span>Afbud</span><span class="absence-count">${absences.length}</span></div><div class="absence-list">${absencesHtml}</div></div></article>`;
+  return `<article class="team-card"><div class="team-head"><div class="team-title"><div><h3>${escapeHtml(team.name)} ${level}</h3></div><span class="badge">${filled}/${maxPlayers} spillere</span></div><div class="match"><strong>${escapeHtml(m.day)} ${escapeHtml(m.date)} kl. ${escapeHtml(m.time)}</strong><br>${escapeHtml(m.homeAway)} · ${escapeHtml(m.opponent)}<br><span class="venue">${escapeHtml(m.venue)}</span></div></div><div class="roster">${playersHtml}</div><div class="team-footer"><span>${filled<maxPlayers?`${maxPlayers-filled} ledige pladser`:'Holdet er fyldt'}</span>${filled<maxPlayers?`<button class="add-btn" data-add="${m.id}" data-slot="${roster.findIndex(x=>!x)}">+ Lån spiller</button>`:'<span class="full">✓ Klar</span>'}</div><div class="absence-box"><div class="absence-head"><span>Afbud</span><span class="absence-count">${absences.length}</span></div><div class="absence-list">${absencesHtml}</div></div></article>`;
 }
 function attachTeamActions(){
   document.querySelectorAll('[data-remove]').forEach(btn=>btn.onclick=async()=>{
@@ -218,10 +240,10 @@ function availablePlayers(matchId){
   return Object.values(playerMap).filter(p=>!currentIds.has(p.id)).sort((a,b)=>a.name.localeCompare(b.name,'da')).map(p=>({...p,usedOn:usedElsewhere.get(p.id)||[]}));
 }
 function openPlayerModal(matchId,slot){
-  const m=schedule.find(x=>x.id===matchId);const options=availablePlayers(matchId);const modal=document.createElement('div');modal.className='modal-backdrop';
+  const m=schedule.find(x=>x.id===matchId);const maxPlayers=maxPlayersForMatch(m);const options=availablePlayers(matchId);const modal=document.createElement('div');modal.className='modal-backdrop';
   modal.innerHTML=`<div class="modal"><h3>Tilføj spiller til ${escapeHtml(teamMap[m.teamId].name)}</h3><p>En spiller må gerne spille på flere hold i samme runde.</p><select id="loanSelect"><option value="">Vælg spiller…</option>${options.map(p=>`<option value="${p.id}">${escapeHtml(p.name)} · ${escapeHtml(teamMap[p.originalTeamId].name)}${p.usedOn.length?` · også på ${p.usedOn.map(id=>escapeHtml(teamMap[id].name)).join(', ')}`:''}</option>`).join('')}</select><div class="modal-actions"><button class="btn cancel">Annuller</button><button class="btn save">Tilføj</button></div></div>`;
   document.body.appendChild(modal);modal.querySelector('.cancel').onclick=()=>modal.remove();modal.addEventListener('click',e=>{if(e.target===modal)modal.remove()});
-  modal.querySelector('.save').onclick=async()=>{const id=modal.querySelector('#loanSelect').value;if(!id)return;const p=playerMap[id],roster=getRoster(matchId),target=slot>=0&&!roster[slot]?slot:roster.findIndex(x=>!x);if(target<0){toast(`Holdet har allerede ${CFG.maxPlayers} spillere`);return}roster[target]={playerId:p.id,name:p.name,originalTeamId:p.originalTeamId,kind:p.originalTeamId===m.teamId?'fast':'loan'};removeAbsence(matchId,p.id);modal.remove();renderRound();await saveAll();toast(`${p.name} er tilføjet til ${teamMap[m.teamId].name}`)};
+  modal.querySelector('.save').onclick=async()=>{const id=modal.querySelector('#loanSelect').value;if(!id)return;const p=playerMap[id],roster=getRoster(matchId),target=slot>=0&&!roster[slot]?slot:roster.findIndex(x=>!x);if(target<0){toast(`Holdet har allerede ${maxPlayers} spillere`);return}roster[target]={playerId:p.id,name:p.name,originalTeamId:p.originalTeamId,kind:p.originalTeamId===m.teamId?'fast':'loan'};removeAbsence(matchId,p.id);modal.remove();renderRound();await saveAll();toast(`${p.name} er tilføjet til ${teamMap[m.teamId].name}`)};
 }
 
 function renderScheduleTable(matches){
