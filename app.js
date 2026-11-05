@@ -35,7 +35,8 @@ function maxPlayersForMatch(match){
 }
 function baseRoster(teamId,match){
   const team=teamMap[teamId], maxPlayers=maxPlayersForMatch(match);
-  return [...team.players.map(p=>({playerId:p.id,name:p.name,originalTeamId:teamId,kind:'fast'})),...Array.from({length:Math.max(0,maxPlayers-team.players.length)},()=>null)];
+  const players=team.players.filter(p=>p.id!=='p29' || (match?.teamId==='hold5' && String(match?.dateISO||'')>='2026-11-05'));
+  return [...players.map(p=>({playerId:p.id,name:p.name,originalTeamId:teamId,kind:'fast'})),...Array.from({length:Math.max(0,maxPlayers-players.length)},()=>null)];
 }
 function normalizeStored(value,teamId,match){
   let slots=Array.isArray(value)?value:(value&&Array.isArray(value.slots)?value.slots:[]);
