@@ -35,7 +35,7 @@ function maxPlayersForMatch(match){
 }
 function baseRoster(teamId,match){
   const team=teamMap[teamId], maxPlayers=maxPlayersForMatch(match);
-  const players=team.players.filter(p=>p.id!=='p29' || (match?.teamId==='hold5' && String(match?.dateISO||'')>='2026-11-05'));
+  const players=team.players.filter(p=>p.id!=='p29' || (match?.teamId==='hold5' && String(match?.dateISO||'')>='2026-11-05')).slice(0,maxPlayers);
   return [...players.map(p=>({playerId:p.id,name:p.name,originalTeamId:teamId,kind:'fast'})),...Array.from({length:Math.max(0,maxPlayers-players.length)},()=>null)];
 }
 function normalizeStored(value,teamId,match){
