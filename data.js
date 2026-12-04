@@ -37,7 +37,9 @@ window.APP_DATA = {
       {id:"p26", name:"Thomas Karlsen"},
       {id:"p27", name:"Valde Pichert"},
       {id:"p28", name:"Aksel Frederiksen"},
-      {id:"p29", name:"Mathias Jensen"}
+      {id:"p29", name:"Mathias Jensen"},
+      {id:"p30", name:"Theo B Larsen"},
+      {id:"p31", name:"Liam Kråkvik"}
     ]}
   ],
   icalFeeds: [
