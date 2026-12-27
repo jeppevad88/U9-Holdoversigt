@@ -109,15 +109,15 @@ async function loadState(){
   setStatus(scheduleUsingCache?'Fælles data gemmes automatisk · kalender fra cache':'Fælles data gemmes automatisk');
 }
 async function saveAll(){
-  if(usingLocalFallback){localStorage.setItem('u9-rosters',JSON.stringify(rosterState));setStatus('Gemt lokalt',true);return}
+  if(usingLocalFallback){localStorage.setItem('u9-rosters-'+currentSeasonId,JSON.stringify(rosterState));setStatus('Gemt lokalt',true);return}
   setStatus('Gemmer…');
   const {error}=await withTimeout(sb.from('u9_seasons').update({state:serializeState()}).eq('season_id',currentSeasonId));
-  if(error){console.error(error);usingLocalFallback=true;localStorage.setItem('u9-rosters',JSON.stringify(rosterState));setStatus('Gemmet lokalt · Supabase fejlede',true);toast('Ændringen blev gemt lokalt. Tjek Supabase.');}
+  if(error){console.error(error);usingLocalFallback=true;localStorage.setItem('u9-rosters-'+currentSeasonId,JSON.stringify(rosterState));setStatus('Gemmet lokalt · Supabase fejlede',true);toast('Ændringen blev gemt lokalt. Tjek Supabase.');}
   else setStatus(scheduleUsingCache?'Gemt · alle kan se ændringen · kalender fra cache':'Gemt · alle kan se ændringen');
 }
 
 function loadLocalState(){
-  try{const saved=JSON.parse(localStorage.getItem('u9-rosters')||'{}');rosterState={};for(const [id,val] of Object.entries(saved))rosterState[id]=normalizeStored(val,val?.teamId)}catch{}
+  try{const saved=JSON.parse(localStorage.getItem('u9-rosters-'+currentSeasonId)||'{}');rosterState={};for(const [id,val] of Object.entries(saved))rosterState[id]=normalizeStored(val,val?.teamId)}catch{}
   schedule.forEach(ensureMatchState);
 }
 
