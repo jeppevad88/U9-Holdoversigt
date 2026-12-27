@@ -18,6 +18,8 @@ let statsMode = 'teams';
 let scheduleMode = 'all';
 let usingLocalFallback = false;
 let scheduleUsingCache = false;
+let currentSeasonId = '2027-spring';
+let currentSeasonLabel = 'Forår 2027';
 
 const $ = sel => document.querySelector(sel);
 function rosterKey(matchId){return matchId}
@@ -98,9 +100,10 @@ function applyStoredState(state){
 async function loadState(){
   setStatus('Henter fælles holddata…');
   if(supabaseInitError||!sb) throw supabaseInitError||new Error('Supabase er ikke initialiseret');
-  const {data,error}=await withTimeout(sb.from(CFG.stateTable).select('id,state,updated_at').eq('id',CFG.stateRowId).maybeSingle());
+  const {data,error}=await withTimeout(sb.from('u9_seasons').select('season_id,label,state').eq('season_id',currentSeasonId).maybeSingle());
   if(error) throw error;
-  if(!data) throw new Error(`Fandt ikke rækken ${CFG.stateRowId} i ${CFG.stateTable}`);
+  if(!data) throw new Error('Fandt ikke sæsonen '+currentSeasonId+' i u9_seasons');
+  currentSeasonLabel=data.label||currentSeasonLabel;
   applyStoredState(data.state||{});
   usingLocalFallback=false;
   setStatus(scheduleUsingCache?'Fælles data gemmes automatisk · kalender fra cache':'Fælles data gemmes automatisk');
@@ -108,7 +111,7 @@ async function loadState(){
 async function saveAll(){
   if(usingLocalFallback){localStorage.setItem('u9-rosters',JSON.stringify(rosterState));setStatus('Gemt lokalt',true);return}
   setStatus('Gemmer…');
-  const {error}=await withTimeout(sb.from(CFG.stateTable).update({state:serializeState(),updated_at:new Date().toISOString()}).eq('id',CFG.stateRowId));
+  const {error}=await withTimeout(sb.from('u9_seasons').update({state:serializeState()}).eq('season_id',currentSeasonId));
   if(error){console.error(error);usingLocalFallback=true;localStorage.setItem('u9-rosters',JSON.stringify(rosterState));setStatus('Gemmet lokalt · Supabase fejlede',true);toast('Ændringen blev gemt lokalt. Tjek Supabase.');}
   else setStatus(scheduleUsingCache?'Gemt · alle kan se ændringen · kalender fra cache':'Gemt · alle kan se ændringen');
 }
@@ -120,13 +123,14 @@ function loadLocalState(){
 
 async function refreshSchedule(){
   try{
-    const response=await fetch(window.SUPABASE_CONFIG.icalFunctionUrl + '?v=4',{cache:'no-store'});
+    const response=await fetch(window.SUPABASE_CONFIG.icalFunctionUrl + '?season='+encodeURIComponent(currentSeasonId)+'&v=5',{cache:'no-store'});
     if(!response.ok) throw new Error(`Kalendersynkronisering fejlede (${response.status})`);
     const data=await response.json();
-    if(!data.matches?.length) throw new Error(data.errors?.length?data.errors.join(' · '):'Ingen kampe fundet i kalenderne');
+    if(!Array.isArray(data.matches)) throw new Error(data.errors?.length?data.errors.join(' · '):'Ingen kampe fundet i kalenderne');
+    currentSeasonLabel=data.seasonLabel||currentSeasonLabel;
     schedule=data.matches.map(m=>({...m,date:dateToText(m.dateISO)})).sort((a,b)=>a.sortTs-b.sortTs||a.teamId.localeCompare(b.teamId));
     scheduleUsingCache=false;
-    localStorage.setItem(CFG.scheduleCacheKey,JSON.stringify({fetchedAt:data.fetchedAt,matches:schedule}));
+    localStorage.setItem(CFG.scheduleCacheKey+'-'+currentSeasonId,JSON.stringify({fetchedAt:data.fetchedAt,matches:schedule}));
     buildRounds();
     schedule.forEach(ensureMatchState);
     renderAll();
@@ -135,7 +139,7 @@ async function refreshSchedule(){
   }catch(err){
     console.warn('iCal sync failed',err);
     try{
-      const cached=JSON.parse(localStorage.getItem(CFG.scheduleCacheKey)||'null');
+      const cached=JSON.parse(localStorage.getItem(CFG.scheduleCacheKey+'-'+currentSeasonId)||'null');
       if(cached?.matches?.length){schedule=cached.matches; scheduleUsingCache=true; buildRounds(); schedule.forEach(ensureMatchState); setStatus('Fælles data gemmes automatisk · kalender fra cache',true);renderAll();return true;}
     }catch{}
     return false;
@@ -262,7 +266,7 @@ function renderSchedule(){
   const title=scheduleMode==='played'?'Spillede kampe':scheduleMode==='all'?'Samlet kampprogram':teamMap[scheduleMode].name;
   const text=scheduleMode==='played'?'Kampe med dato før dags dato · kronologisk oversigt':scheduleMode==='all'?'Kommende kampe fra DanskHåndbolds iCal-kalendere · kronologisk oversigt':`Kun kampe for ${teamMap[scheduleMode].name} · kronologisk oversigt`;
   const count=matches.length;
-  $('#scheduleView').innerHTML=`<div class="round-head"><div><h2>${escapeHtml(title)}</h2><p>${escapeHtml(text)}</p></div></div>${subTabs}<div class="schedule-summary"><span><strong>${count}</strong> ${count===1?'kamp':'kampe'}</span>${scheduleMode==='all'?`<span>${allPlayed.length} spillede kampe ligger under "Spillede kampe"</span>`:''}<span>Efterår 2026</span>${scheduleUsingCache?'<span>Kalenderdata fra lokal cache</span>':''}</div>${matches.length?renderScheduleTable(matches):`<div class="notice">${scheduleMode==='played'?'Der er endnu ingen spillede kampe.':scheduleMode==='all'?'Der er ingen kommende kampe i kalenderen.':'Der er ingen kampe registreret for dette hold endnu.'}</div>`}`;
+  $('#scheduleView').innerHTML=`<div class="round-head"><div><h2>${escapeHtml(title)}</h2><p>${escapeHtml(text)}</p></div></div>${subTabs}<div class="schedule-summary"><span><strong>${count}</strong> ${count===1?'kamp':'kampe'}</span>${scheduleMode==='all'?`<span>${allPlayed.length} spillede kampe ligger under "Spillede kampe"</span>`:''}<span>${escapeHtml(currentSeasonLabel)}</span>${scheduleUsingCache?'<span>Kalenderdata fra lokal cache</span>':''}</div>${matches.length?renderScheduleTable(matches):`<div class="notice">${scheduleMode==='played'?'Der er endnu ingen spillede kampe.':scheduleMode==='all'?'Der er ingen kommende kampe i kalenderen.':'Der er ingen kampe registreret for dette hold endnu.'}</div>`}`;
   document.querySelectorAll('[data-schedule-mode]').forEach(btn=>btn.onclick=()=>{scheduleMode=btn.dataset.scheduleMode;renderSchedule()});
 }
 
@@ -284,8 +288,26 @@ function renderStats(){
 function renderAll(){renderTabs();if(currentRound==='stats')renderStats();else if(currentRound==='schedule')renderSchedule();else renderRound()}
 function toast(msg){const t=$('#toast');t.textContent=msg;t.classList.add('show');clearTimeout(window.__toast);window.__toast=setTimeout(()=>t.classList.remove('show'),2200)}
 
+async function loadSeasonOptions(){
+  const {data,error}=await sb.from('u9_seasons').select('season_id,label').order('season_id',{ascending:false});
+  if(error) throw error;
+  const select=$('#seasonSelect');
+  select.innerHTML=(data||[]).map(s=>'<option value="'+escapeHtml(s.season_id)+'">'+escapeHtml(s.label)+'</option>').join('');
+  if(!(data||[]).some(s=>s.season_id===currentSeasonId)) currentSeasonId=data?.[0]?.season_id||'2027-spring';
+  select.value=currentSeasonId;
+  currentSeasonLabel=(data||[]).find(s=>s.season_id===currentSeasonId)?.label||currentSeasonLabel;
+  select.onchange=async()=>{
+    currentSeasonId=select.value; currentSeasonLabel=select.options[select.selectedIndex]?.textContent||'';
+    rosterState={};schedule=[];rounds=[];currentRound=null;scheduleMode='all';
+    setStatus('Skifter sæson…');
+    const ok=await refreshSchedule();
+    if(ok){currentRound=getInitialRound();try{await loadState();}catch(e){setStatus('⚠️ Kunne ikke hente sæsonens holddata',true);toast(e.message||'Fejl ved sæsonskift');}renderAll();}
+    else setStatus('⚠️ Kunne ikke hente sæsonens kampe',true);
+  };
+}
 async function boot(){
   setStatus('Henter kampprogram…');
+  try{await loadSeasonOptions();}catch(e){console.warn('Sæsonliste kunne ikke hentes',e);}
   const gotSchedule=await refreshSchedule();
   if(!gotSchedule){setStatus('⚠️ Kunne ikke hente kampprogram',true);$('#roundView').innerHTML='<div class="notice error">Kunne ikke hente kampprogrammet fra DanskHåndbold endnu. Supabase Edge Function <strong>u9-ical-sync</strong> skal være oprettet og publiceret.</div>';renderTabs();return}
   currentRound=getInitialRound();renderAll();
