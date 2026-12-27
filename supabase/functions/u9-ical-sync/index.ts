@@ -218,9 +218,31 @@ async function fetchFeed(feed: typeof FEEDS[number]) {
   return parseCalendar(text, feed);
 }
 
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   try {
+    const url = new URL(req.url);
+    const seasonId = url.searchParams.get("season") || "2027-spring";
+    const secretKeys = JSON.parse(Deno.env.get("SUPABASE_SECRET_KEYS") || "{}");
+    const secretKey = secretKeys["default"] || Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+    if (!secretKey) throw new Error("Supabase secret key mangler i Edge Function secrets");
+    const admin = createClient(Deno.env.get("SUPABASE_URL")!, secretKey);
+
+    const { data: season, error: seasonError } = await admin
+      .from("u9_seasons").select("season_id,label,schedule").eq("season_id", seasonId).maybeSingle();
+    if (seasonError) throw new Error(`Kunne ikke hente sæson: ${seasonError.message}`);
+    if (!season) throw new Error(`Sæsonen ${seasonId} findes ikke`);
+
+    // The closed autumn season is served from its immutable snapshot.
+    if (seasonId === "2026-autumn") {
+      const matches = Array.isArray(season.schedule) ? season.schedule : [];
+      return new Response(JSON.stringify({
+        ok: true, seasonId, seasonLabel: season.label, fetchedAt: new Date().toISOString(),
+        archivedCount: matches.length, liveCount: 0, errors: [], feeds: [], matches
+      }), { headers: { ...corsHeaders, "Content-Type": "application/json" } });
+    }
+
     const settled = await Promise.allSettled(FEEDS.map(fetchFeed));
     const liveMatches: any[] = [];
     const errors: string[] = [];
@@ -229,16 +251,16 @@ Deno.serve(async (req) => {
       else errors.push(`${FEEDS[index].label}: ${String(result.reason?.message || result.reason)}`);
     });
 
-    // Save every match ever seen. If DanskHåndbold later removes an event,
-    // the archived row remains and is still included in the website response.
-    const secretKeys = JSON.parse(Deno.env.get("SUPABASE_SECRET_KEYS") || "{}");
-    const secretKey = secretKeys["default"] || Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
-    if (!secretKey) throw new Error("Supabase secret key mangler i Edge Function secrets");
-    const admin = createClient(Deno.env.get("SUPABASE_URL")!, secretKey);
+    // A feed is a live schedule, not a history store. Only upcoming matches
+    // are imported into the new spring season. Previously archived matches
+    // stay in the season-specific archive even after DanskHåndbold removes them.
+    const seasonStart = "2026-12-27";
     const liveUnique = new Map<string, any>();
-    for (const match of liveMatches) liveUnique.set(match.id, match);
+    for (const match of liveMatches) {
+      if (match.dateISO >= seasonStart) liveUnique.set(match.id, match);
+    }
     const rows = [...liveUnique.values()].map(match => ({
-      match_id: match.id, team_id: match.teamId, match,
+      match_id: match.id, team_id: match.teamId, season_id: seasonId, match,
       updated_at: new Date().toISOString()
     }));
     if (rows.length) {
@@ -246,16 +268,16 @@ Deno.serve(async (req) => {
       if (error) throw new Error(`Kunne ikke gemme kampene i arkivet: ${error.message}`);
     }
     const { data: archivedRows, error: archiveError } = await admin
-      .from("u9_match_archive").select("match_id, match");
+      .from("u9_match_archive").select("match_id,match").eq("season_id", seasonId);
     if (archiveError) throw new Error(`Kunne ikke hente kamp-arkivet: ${archiveError.message}`);
     const allMatches = new Map<string, any>();
     for (const row of archivedRows || []) allMatches.set(row.match_id, row.match);
     for (const match of liveUnique.values()) allMatches.set(match.id, match);
     const result = [...allMatches.values()].sort((a,b)=>a.sortTs-b.sortTs || a.teamId.localeCompare(b.teamId));
     return new Response(JSON.stringify({
-      ok: errors.length === 0, fetchedAt: new Date().toISOString(), errors,
-      archivedCount: result.length, liveCount: liveUnique.size,
-      feeds: FEEDS.map(f => ({teamId:f.teamId,label:f.label})), matches: result
+      ok: errors.length === 0, seasonId, seasonLabel: season.label,
+      fetchedAt: new Date().toISOString(), errors, archivedCount: result.length,
+      liveCount: liveUnique.size, feeds: FEEDS.map(f => ({teamId:f.teamId,label:f.label})), matches: result
     }), { headers: { ...corsHeaders, "Content-Type": "application/json" } });
   } catch (error) {
     return new Response(JSON.stringify({ ok:false, errors:[String(error?.message || error)], matches:[] }), {
