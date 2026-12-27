@@ -7,11 +7,11 @@ const corsHeaders = {
 };
 
 const FEEDS = [
-  { teamId: "hold1", label: "Hjallerup 1", url: "https://ical.danskhaandbold.dk/Holdkampprogram.ashx?key=52a025ec-01ba-4f7c-95c4-27a198a065bc" },
-  { teamId: "hold2", label: "Hjallerup 2", url: "https://ical.danskhaandbold.dk/Holdkampprogram.ashx?key=6af5f0dc-3d15-4263-ba9c-505ec0ee30ff" },
-  { teamId: "hold3", label: "Hjallerup 3", url: "https://ical.danskhaandbold.dk/Holdkampprogram.ashx?key=d161d4d6-ad16-48e4-93f8-fad1e4b29e90" },
-  { teamId: "hold4", label: "Hjallerup 4", url: "https://ical.danskhaandbold.dk/Holdkampprogram.ashx?key=03eac909-6ce8-47b0-98f8-3a088f9da6ec" },
-  { teamId: "hold5", label: "Hjallerup 5", url: "https://ical.danskhaandbold.dk/Holdkampprogram.ashx?key=9dac1c78-7089-4890-8ce9-551285b85238" },
+  { teamId: "hold1", label: "Hjallerup 1", url: "https://ical.danskhaandbold.dk/Holdkampprogram.ashx?key=983bc7e4-2815-40a0-a945-efd05af30a1b" },
+  { teamId: "hold2", label: "Hjallerup 2", url: "https://ical.danskhaandbold.dk/Holdkampprogram.ashx?key=9d533037-4eba-441e-af3b-2024f859cdd0" },
+  { teamId: "hold3", label: "Hjallerup 3", url: "https://ical.danskhaandbold.dk/Holdkampprogram.ashx?key=1c68fc99-e3b6-41cb-91cf-2d44a885e204" },
+  { teamId: "hold4", label: "Hjallerup 4", url: "https://ical.danskhaandbold.dk/Holdkampprogram.ashx?key=9acb52a4-ffe2-47f0-8197-20d9bcf6ac1f" },
+  { teamId: "hold5", label: "Hjallerup 5", url: "https://ical.danskhaandbold.dk/Holdkampprogram.ashx?key=9883a2d1-86c5-4973-82d0-e4ca6850f05e" },
 ];
 
 function unfold(text: string): string[] {
@@ -156,23 +156,8 @@ function parseEvent(lines: string[], feed: {teamId:string; label:string}): any |
     }
   }
 
-  // DanskHåndbold's iCal feed is consistently one hour behind the
-  // official Danish match time used on danskhaandbold.dk.  Apply the
-  // correction once, centrally, before the match is sent to the website.
-  // Keep the correction independent of the browser/server timezone.
-  const correctedMinutes = (() => {
-    const [hh, mm] = dtstart.time.split(":").map(Number);
-    return hh * 60 + mm + 60;
-  })();
-  const correctedDayOffset = Math.floor(correctedMinutes / 1440);
-  const correctedClock = correctedMinutes % 1440;
-  if (correctedDayOffset) {
-    const d = new Date(`${dtstart.date}T00:00:00Z`);
-    d.setUTCDate(d.getUTCDate() + correctedDayOffset);
-    dtstart.date = d.toISOString().slice(0, 10);
-  }
-  dtstart.time = `${String(Math.floor(correctedClock / 60)).padStart(2, "0")}:${String(correctedClock % 60).padStart(2, "0")}`;
-  dtstart.sortTs += 60 * 60 * 1000;
+  // Forår 2027: use the DTSTART date and time exactly as supplied by
+  // the iCal feed. Do not apply the former extra +1 hour correction.
 
   const idBase = uid || `${feed.teamId}-${dtstart.date}-${dtstart.time}-${summary}`;
   const id = idBase.replace(/[^A-Za-z0-9._:-]+/g,"-");
@@ -246,9 +231,14 @@ Deno.serve(async (req) => {
     const settled = await Promise.allSettled(FEEDS.map(fetchFeed));
     const liveMatches: any[] = [];
     const errors: string[] = [];
-    settled.forEach((result, index) => {
-      if (result.status === "fulfilled") liveMatches.push(...result.value);
-      else errors.push(`${FEEDS[index].label}: ${String(result.reason?.message || result.reason)}`);
+    const feedStats = settled.map((result, index) => {
+      if (result.status === "fulfilled") {
+        liveMatches.push(...result.value);
+        return { teamId: FEEDS[index].teamId, label: FEEDS[index].label, parsedCount: result.value.length };
+      }
+      const message = String(result.reason?.message || result.reason);
+      errors.push(`${FEEDS[index].label}: ${message}`);
+      return { teamId: FEEDS[index].teamId, label: FEEDS[index].label, parsedCount: 0, error: message };
     });
 
     // A feed is a live schedule, not a history store. Only upcoming matches
@@ -277,7 +267,7 @@ Deno.serve(async (req) => {
     return new Response(JSON.stringify({
       ok: errors.length === 0, seasonId, seasonLabel: season.label,
       fetchedAt: new Date().toISOString(), errors, archivedCount: result.length,
-      liveCount: liveUnique.size, feeds: FEEDS.map(f => ({teamId:f.teamId,label:f.label})), matches: result
+      parsedCount: liveMatches.length, liveCount: liveUnique.size, feeds: feedStats, matches: result
     }), { headers: { ...corsHeaders, "Content-Type": "application/json" } });
   } catch (error) {
     return new Response(JSON.stringify({ ok:false, errors:[String(error?.message || error)], matches:[] }), {
