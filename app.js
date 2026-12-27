@@ -20,6 +20,7 @@ let usingLocalFallback = false;
 let scheduleUsingCache = false;
 let currentSeasonId = '2027-spring';
 let currentSeasonLabel = 'Forår 2027';
+let autumnStats = {};
 
 const $ = sel => document.querySelector(sel);
 function rosterKey(matchId){return matchId}
@@ -270,21 +271,67 @@ function renderSchedule(){
   document.querySelectorAll('[data-schedule-mode]').forEach(btn=>btn.onclick=()=>{scheduleMode=btn.dataset.scheduleMode;renderSchedule()});
 }
 
+async function loadAutumnStats(){
+  autumnStats={};
+  if(currentSeasonId!=='2027-spring' || !sb) return;
+  const {data,error}=await withTimeout(sb.from('u9_seasons').select('state').eq('season_id','2026-autumn').maybeSingle());
+  if(error) throw error;
+  const matches=data?.state?.matches||{};
+  for(const value of Object.values(matches)){
+    const matchTeam=value?.teamId;
+    for(const player of (Array.isArray(value?.slots)?value.slots:[])){
+      if(!player?.playerId) continue;
+      const id=player.playerId;
+      if(!autumnStats[id]) autumnStats[id]={own:0,total:0,extraTeams:{}};
+      const stat=autumnStats[id];
+      stat.total++;
+      if(matchTeam===player.originalTeamId) stat.own++;
+      else if(matchTeam){
+        stat.extraTeams[matchTeam]=(stat.extraTeams[matchTeam]||0)+1;
+      }
+    }
+  }
+}
 function buildStats(){
   return DATA.teams.map(team=>{
-    const players=team.players.map(p=>{let own=0,total=0,extra=0;const extraTeams=new Map();for(const m of schedule){const entries=getRoster(m.id).filter(x=>x&&x.playerId===p.id);if(!entries.length)continue;total+=entries.length;if(m.teamId===team.id)own+=entries.length;else{extra+=entries.length;extraTeams.set(m.teamId,(extraTeams.get(m.teamId)||0)+entries.length)}}return {...p,own,total,extra,extraTeams:[...extraTeams.entries()]}});return {...team,players};
+    const players=team.players.map(p=>{
+      let springOwn=0,springTotal=0;
+      const springExtraTeams={};
+      for(const m of schedule){
+        const entries=getRoster(m.id).filter(x=>x&&x.playerId===p.id);
+        for(const entry of entries){
+          springTotal++;
+          if(m.teamId===team.id) springOwn++;
+          else springExtraTeams[m.teamId]=(springExtraTeams[m.teamId]||0)+1;
+        }
+      }
+      const autumn= currentSeasonId==='2027-spring' ? (autumnStats[p.id]||{own:0,total:0,extraTeams:{}}) : {own:0,total:0,extraTeams:{}};
+      const autumnExtraTeams=Object.entries(autumn.extraTeams||{}).sort((a,b)=>a[0].localeCompare(b[0]));
+      const springExtraTeamsList=Object.entries(springExtraTeams).sort((a,b)=>a[0].localeCompare(b[0]));
+      const own=autumn.own+springOwn;
+      const total=autumn.total+springTotal;
+      const autumnExtra=autumnExtraTeams.reduce((sum,[,n])=>sum+n,0);
+      const springExtra=springExtraTeamsList.reduce((sum,[,n])=>sum+n,0);
+      return {...p,own,total,extra:autumnExtra+springExtra,autumnExtraTeams,springExtraTeams:springExtraTeamsList,autumnExtra,springExtra};
+    });
+    return {...team,players};
   });
+}
+function extraTeamsText(entries){
+  return entries.length?entries.map(([id,n])=>`${escapeHtml(teamMap[id]?.name||id)} (${n})`).join(', '):'—';
 }
 function renderStats(){
   $('#roundView').classList.add('hidden');$('#scheduleView').classList.add('hidden');$('#statsView').classList.remove('hidden');
-  const grouped=buildStats();const allPlayers=grouped.flatMap(team=>team.players.map(p=>({...p,originalTeamName:team.name})));allPlayers.sort((a,b)=>b.total-a.total||b.extra-a.extra||a.name.localeCompare(b.name,'da'));
+  const grouped=buildStats();
+  const allPlayers=grouped.flatMap(team=>team.players.map(p=>({...p,originalTeamName:team.name})));
+  allPlayers.sort((a,b)=>b.total-a.total||b.extra-a.extra||a.name.localeCompare(b.name,'da'));
   const modeTabs=`<div class="stats-switch" role="tablist"><button class="stats-switch-btn ${statsMode==='teams'?'active':''}" data-stats-mode="teams">Efter oprindeligt hold</button><button class="stats-switch-btn ${statsMode==='all'?'active':''}" data-stats-mode="all">Samlet liste · flest kampe</button></div>`;
-  const teamView=`<div class="stats-groups">${grouped.map(team=>`<section class="stats-team"><div class="stats-team-head"><h3>${escapeHtml(team.name)} · ${escapeHtml(team.level)}</h3><span>${team.players.length} spillere</span></div><div class="stats-table-wrap"><table><thead><tr><th>Spiller</th><th>Eget hold</th><th>Ekstra</th><th>Ekstra for</th><th>Samlet</th></tr></thead><tbody>${team.players.map(p=>`<tr><td><strong>${escapeHtml(p.name)}</strong></td><td class="count">${p.own}</td><td class="count highlight">${p.extra}</td><td class="small">${p.extraTeams.length?p.extraTeams.map(([id,n])=>`${escapeHtml(teamMap[id].name)} (${n})`).join(', '):'—'}</td><td class="count total-count">${p.total}</td></tr>`).join('')}</tbody></table></div></section>`).join('')}</div>`;
-  const allView=`<section class="stats-team stats-all"><div class="stats-team-head"><h3>Alle spillere</h3><span>Sorteret efter samlet antal kampe</span></div><div class="stats-table-wrap"><table><thead><tr><th>#</th><th>Spiller</th><th>Oprindeligt hold</th><th>Eget</th><th>Ekstra</th><th>Ekstra for</th><th>Samlet</th></tr></thead><tbody>${allPlayers.map((p,i)=>`<tr><td class="rank">${i+1}</td><td><strong>${escapeHtml(p.name)}</strong></td><td>${escapeHtml(p.originalTeamName)}</td><td class="count">${p.own}</td><td class="count highlight">${p.extra}</td><td class="small">${p.extraTeams.length?p.extraTeams.map(([id,n])=>`${escapeHtml(teamMap[id].name)} (${n})`).join(', '):'—'}</td><td class="count total-count">${p.total}</td></tr>`).join('')}</tbody></table></div></section>`;
-  $('#statsView').innerHTML=`<div class="round-head"><div><h2>Spillerstatistik</h2><p>${statsMode==='teams'?'Spillerne er grupperet efter deres oprindelige hold.':'Samlet oversigt · flest samlede kampe øverst.'}</p></div></div>${modeTabs}<div class="notice">En spiller kan spille på flere hold i samme runde. Lånte spillere tæller som ekstra kampe.</div>${statsMode==='teams'?teamView:allView}`;
+  const teamView=`<div class="stats-groups">${grouped.map(team=>`<section class="stats-team"><div class="stats-team-head"><h3>${escapeHtml(team.name)} · ${escapeHtml(team.level)}</h3><span>${team.players.length} spillere</span></div><div class="stats-table-wrap"><table><thead><tr><th>Spiller</th><th>Eget hold</th><th>Ekstra kampe</th><th>Ekstra for efteråret</th><th>Ekstra for foråret</th><th>Samlet</th></tr></thead><tbody>${team.players.map(p=>`<tr><td><strong>${escapeHtml(p.name)}</strong></td><td class="count">${p.own}</td><td class="count highlight">${p.extra}</td><td class="small stats-season-extra">${extraTeamsText(p.autumnExtraTeams)}</td><td class="small stats-season-extra">${extraTeamsText(p.springExtraTeams)}</td><td class="count total-count">${p.total}</td></tr>`).join('')}</tbody></table></div></section>`).join('')}</div>`;
+  const allView=`<section class="stats-team stats-all"><div class="stats-team-head"><h3>Alle spillere</h3><span>Sorteret efter samlet antal kampe · efterår + forår</span></div><div class="stats-table-wrap"><table><thead><tr><th>#</th><th>Spiller</th><th>Oprindeligt hold</th><th>Eget hold</th><th>Ekstra kampe</th><th>Ekstra for efteråret</th><th>Ekstra for foråret</th><th>Samlet</th></tr></thead><tbody>${allPlayers.map((p,i)=>`<tr><td class="rank">${i+1}</td><td><strong>${escapeHtml(p.name)}</strong></td><td>${escapeHtml(p.originalTeamName)}</td><td class="count">${p.own}</td><td class="count highlight">${p.extra}</td><td class="small stats-season-extra">${extraTeamsText(p.autumnExtraTeams)}</td><td class="small stats-season-extra">${extraTeamsText(p.springExtraTeams)}</td><td class="count total-count">${p.total}</td></tr>`).join('')}</tbody></table></div></section>`;
+  const historicalNote=currentSeasonId==='2027-spring'?'Statistikken samler efterår 2026 og forår 2027.':'Statistikken viser kun kampe fra den valgte sæson.';
+  $('#statsView').innerHTML=`<div class="round-head"><div><h2>Spillerstatistik</h2><p>${statsMode==='teams'?'Spillerne er grupperet efter deres oprindelige hold.':'Samlet oversigt · flest samlede kampe øverst.'}</p></div></div>${modeTabs}<div class="notice">${historicalNote} En spiller kan spille på flere hold i samme runde. Lånte spillere tæller som ekstra kampe.</div>${statsMode==='teams'?teamView:allView}`;
   document.querySelectorAll('[data-stats-mode]').forEach(btn=>btn.onclick=()=>{statsMode=btn.dataset.statsMode;renderStats()});
 }
-
 function renderAll(){renderTabs();if(currentRound==='stats')renderStats();else if(currentRound==='schedule')renderSchedule();else renderRound()}
 function toast(msg){const t=$('#toast');t.textContent=msg;t.classList.add('show');clearTimeout(window.__toast);window.__toast=setTimeout(()=>t.classList.remove('show'),2200)}
 
@@ -301,7 +348,7 @@ async function loadSeasonOptions(){
     rosterState={};schedule=[];rounds=[];currentRound=null;scheduleMode='all';
     setStatus('Skifter sæson…');
     const ok=await refreshSchedule();
-    if(ok){currentRound=getInitialRound();try{await loadState();}catch(e){setStatus('⚠️ Kunne ikke hente sæsonens holddata',true);toast(e.message||'Fejl ved sæsonskift');}renderAll();}
+    if(ok){currentRound=getInitialRound();try{await loadState();await loadAutumnStats();}catch(e){console.warn('Statistik for efteråret kunne ikke hentes',e);setStatus('⚠️ Kunne ikke hente alle statistikdata',true);}renderAll();}
     else setStatus('⚠️ Kunne ikke hente sæsonens kampe',true);
   };
 }
@@ -313,6 +360,7 @@ async function boot(){
   currentRound=getInitialRound();renderAll();
   try{
     await loadState();
+    await loadAutumnStats();
   }catch(err){
     console.error(err);usingLocalFallback=true;loadLocalState();setStatus(`⚠️ Supabase-forbindelse fejlede · ${err.message||err}`,true);toast('Fælles holddata kunne ikke hentes fra Supabase');renderAll();
   }
