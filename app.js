@@ -360,10 +360,11 @@ async function boot(){
   currentRound=getInitialRound();renderAll();
   try{
     await loadState();
-    await loadAutumnStats();
   }catch(err){
-    console.error(err);usingLocalFallback=true;loadLocalState();setStatus(`⚠️ Supabase-forbindelse fejlede · ${err.message||err}`,true);toast('Fælles holddata kunne ikke hentes fra Supabase');renderAll();
+    console.error(err);usingLocalFallback=true;loadLocalState();setStatus(`⚠️ Supabase-forbindelse fejlede · ${err.message||err}`,true);toast('Fælles holddata kunne ikke hentes fra Supabase');
   }
+  try{await loadAutumnStats();}catch(err){console.warn('Statistik for efteråret kunne ikke hentes',err);}
+  renderAll();
   setInterval(async()=>{if(!usingLocalFallback){try{await loadState();renderAll()}catch(e){console.warn('State refresh failed',e)}}},CFG.stateRefreshMs);
   setInterval(async()=>{const oldIds=new Set(schedule.map(m=>m.id));const ok=await refreshSchedule();if(ok){if(!rounds.length)currentRound=getInitialRound();else if(!oldIds.size)currentRound=getInitialRound();renderAll()}},CFG.scheduleRefreshMs);
 }
