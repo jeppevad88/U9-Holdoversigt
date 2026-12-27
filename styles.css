@@ -25,3 +25,25 @@ main{max-width:1900px;margin:0 auto;padding:14px clamp(6px,1vw,14px) 44px}.round
 
 .season-picker-label{display:block;font-size:.68rem;font-weight:800;opacity:.85;margin-top:5px}.season-picker{margin-top:3px;display:block;min-width:145px;border:1px solid rgba(255,255,255,.55);border-radius:7px;background:#fff;color:#17334b;padding:6px 9px;font:inherit;font-size:.8rem;font-weight:700}
 @media(max-width:600px){.brand{align-items:flex-start}.header-logo{width:44px;height:44px}.season-picker{min-width:125px}}
+
+
+/* Kompakt spillerstatistik med separate sæsonkolonner */
+.stats-team table{min-width:720px}
+.stats-team th,.stats-team td,.stats-all th,.stats-all td{padding:4px 5px;font-size:.66rem;line-height:1.2}
+.stats-team th,.stats-all th{font-size:.55rem;letter-spacing:.025em;white-space:normal}
+.stats-team th:nth-child(1),.stats-team td:nth-child(1){width:21%}
+.stats-team th:nth-child(2),.stats-team td:nth-child(2){width:10%;white-space:nowrap}
+.stats-team th:nth-child(3),.stats-team td:nth-child(3){width:12%;white-space:nowrap}
+.stats-team th:nth-child(4),.stats-team td:nth-child(4),
+.stats-team th:nth-child(5),.stats-team td:nth-child(5){width:21%}
+.stats-team th:nth-child(6),.stats-team td:nth-child(6){width:10%;white-space:nowrap}
+.stats-season-extra{overflow-wrap:anywhere}
+.stats-all table{min-width:940px}
+.stats-all th:nth-child(1),.stats-all td:nth-child(1){width:4%}
+.stats-all th:nth-child(2),.stats-all td:nth-child(2){width:17%}
+.stats-all th:nth-child(3),.stats-all td:nth-child(3){width:12%}
+.stats-all th:nth-child(4),.stats-all td:nth-child(4){width:8%;white-space:nowrap}
+.stats-all th:nth-child(5),.stats-all td:nth-child(5){width:10%;white-space:nowrap}
+.stats-all th:nth-child(6),.stats-all td:nth-child(6),
+.stats-all th:nth-child(7),.stats-all td:nth-child(7){width:18%}
+.stats-all th:nth-child(8),.stats-all td:nth-child(8){width:13%;white-space:nowrap}
